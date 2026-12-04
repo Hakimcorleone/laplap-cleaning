@@ -198,7 +198,7 @@ function Booking({ form, setForm }) {
   return (
     <section id="tempah" className="mx-auto max-w-6xl px-5 py-20">
       <div className="grid gap-10 lg:grid-cols-[1fr_380px]">
-        <form onSubmit={submit}>
+        <form onSubmit={submit} className="min-w-0">
           <p className="text-sm font-bold uppercase tracking-[.14em] text-primary">Tempah slot</p>
           <h2 className="mt-2 text-3xl font-extrabold tracking-tight text-navy md:text-4xl">Pilih tarikh yang anda nak</h2>
 
