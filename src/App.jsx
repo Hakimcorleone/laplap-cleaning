@@ -7,7 +7,7 @@ import Customer from '@/views/Customer'
 import Owner from '@/views/Owner'
 import Maid from '@/views/Maid'
 
-const ROLES = [['customer', User, 'Customer'], ['owner', Briefcase, 'Owner'], ['team', Sparkles, 'Team cleaner']]
+const ROLES = [['customer', User, 'Customer'], ['owner', Briefcase, 'Owner'], ['team', Sparkles, 'Team cleaner', 'Team']]
 
 export default function App() {
   const [role, setRole] = useState(() => {
@@ -23,8 +23,8 @@ export default function App() {
         <span className="rounded bg-sun px-1.5 py-0.5 font-bold text-navy">DEMO</span>
         <span className="hidden md:inline">Tengok sebagai</span>
         <div className="flex gap-1">
-          {ROLES.map(([v, I, l]) => (
-            <button key={v} onClick={() => setRole(v)} className={cn('flex items-center gap-1.5 rounded-md px-2.5 py-1.5 font-semibold transition', role === v ? 'bg-white text-navy' : 'hover:bg-white/10')}><I className="size-3.5" />{l}</button>
+          {ROLES.map(([v, I, l, short]) => (
+            <button key={v} onClick={() => setRole(v)} className={cn('flex items-center gap-1.5 rounded-md px-2.5 py-1.5 font-semibold transition', role === v ? 'bg-white text-navy' : 'hover:bg-white/10')}><I className="size-3.5" />{short ? <><span className="sm:hidden">{short}</span><span className="hidden sm:inline">{l}</span></> : l}</button>
           ))}
         </div>
         <button onClick={() => confirm('Reset semua data demo?') && db.reset()} className="ml-auto flex items-center gap-1.5 rounded-md px-2 py-1.5 hover:bg-white/10"><RotateCcw className="size-3.5" /><span className="hidden sm:inline">Reset data</span></button>

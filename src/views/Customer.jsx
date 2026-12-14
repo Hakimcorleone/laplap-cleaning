@@ -6,7 +6,7 @@ import { Badge } from '@/components/ui/badge'
 import { Input, Label, NativeSelect, Textarea, Separator } from '@/components/ui/input'
 import { toast } from '@/components/ui/toast'
 import { cn } from '@/lib/utils'
-import { ADDONS, BIZ, SERVICES, SLOTS, addDays, addon, db, firstOpen, fmtD, receiptSvg, rm, svc, totalOf, waLink } from '@/store'
+import { ADDONS, BIZ, SERVICES, SLOTS, addDays, addon, db, firstOpen, fmtD, receiptSvg, rm, slotLabel, svc, totalOf, useDB, waLink } from '@/store'
 
 const IMG = (id, w = 1200) => `https://images.unsplash.com/${id}?w=${w}&q=75&auto=format&fit=crop`
 const PH = {
@@ -146,7 +146,19 @@ function HowItWorks() {
   )
 }
 
+// Shrink a photo to max 1200px JPEG so it fits in browser storage (a phone photo is often 3-5MB).
+const shrink = (f) => new Promise((ok, no) => {
+  const img = new Image()
+  img.onload = () => {
+    const k = Math.min(1, 1200 / Math.max(img.width, img.height)); const c = document.createElement('canvas')
+    c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height)
+    URL.revokeObjectURL(img.src); ok(c.toDataURL('image/jpeg', 0.7))
+  }
+  img.onerror = no; img.src = URL.createObjectURL(f)
+})
+
 function Booking({ form, setForm }) {
+  useDB()
   const [done, setDone] = useState(null)
   const s = svc(form.service)
   const total = totalOf(form.service, form.addons)
@@ -161,15 +173,20 @@ function Booking({ form, setForm }) {
     if (!form.name.trim() || !form.address.trim()) return toast('Isi nama dan alamat')
     if (!/^(60|0)1\d{7,9}$/.test(ph)) return toast('No. telefon tak sah')
     if (!form.receipt) return toast('Upload resit deposit dulu')
-    if (db.taken(form.date, form.slot) >= BIZ.slotCapacity) return toast('Slot baru je penuh, pilih lain')
+    if (db.left(form.date, form.slot, form.service) <= 0) return toast('Slot ni dah penuh untuk servis ni, pilih masa lain')
     const id = db.add({ date: form.date, slot: form.slot, service: form.service, addons: form.addons, total, deposit, name: form.name.trim(),
       phone: ph.startsWith('0') ? '6' + ph : ph, address: form.address.trim(), housetype: form.housetype, notes: form.notes.trim(), receipt: form.receipt })
+    if (!id) return toast('Storan browser penuh. Tekan "Reset data" kat bar atas dan cuba lagi.')
     setDone({ id, date: form.date, slot: form.slot, total, deposit, name: form.name.trim(), service: s.name })
     setForm({ service: 'basic', addons: [], date: firstOpen(), slot: '', name: '', phone: '', address: '', housetype: 'Apartment', notes: '', receipt: null })
   }
-  const file = (e) => {
-    const f = e.target.files?.[0]; if (!f) return
-    if (f.size > 3e6) return toast('Fail besar sangat, max 3MB')
+  const file = async (e) => {
+    const f = e.target.files?.[0]; e.target.value = ''; if (!f) return
+    if (f.type.startsWith('image/')) {
+      try { up({ receipt: await shrink(f), receiptName: f.name }) } catch { toast('Gambar tak dapat dibaca, cuba gambar lain') }
+      return
+    }
+    if (f.size > 1e6) return toast('PDF besar sangat, max 1MB. Atau upload screenshot resit.')
     const r = new FileReader(); r.onload = () => up({ receipt: r.result, receiptName: f.name }); r.readAsDataURL(f)
   }
 
@@ -182,12 +199,12 @@ function Booking({ form, setForm }) {
         <div className="mx-auto mt-6 grid max-w-sm grid-cols-2 gap-y-2 rounded-lg bg-muted p-4 text-left text-sm">
           <span className="text-muted-foreground">No. tempahan</span><b>{done.id}</b>
           <span className="text-muted-foreground">Servis</span><b>{done.service}</b>
-          <span className="text-muted-foreground">Tarikh</span><b>{fmtD(done.date)}, {done.slot}</b>
+          <span className="text-muted-foreground">Tarikh</span><b>{fmtD(done.date)}, {slotLabel(done.slot)}</b>
           <span className="text-muted-foreground">Deposit</span><b>{rm(done.deposit)}</b>
           <span className="text-muted-foreground">Baki</span><b>{rm(done.total - done.deposit)}</b>
         </div>
         <div className="mt-6 flex flex-wrap justify-center gap-3">
-          <Button variant="whatsapp" href={waLink(BIZ.wa, `Salam, saya dah buat tempahan ${done.id} untuk ${fmtD(done.date)} ${done.slot}. Resit dah upload.`)} target="_blank" rel="noopener"><MessageCircle />WhatsApp kami</Button>
+          <Button variant="whatsapp" href={waLink(BIZ.wa, `Salam, saya dah buat tempahan ${done.id} untuk ${fmtD(done.date)} ${slotLabel(done.slot)}. Resit dah upload.`)} target="_blank" rel="noopener"><MessageCircle />WhatsApp kami</Button>
           <Button variant="outline" onClick={() => setDone(null)}>Tempahan lain</Button>
         </div>
         <p className="mt-6 text-xs text-muted-foreground">Demo: tukar ke paparan Owner kat bar atas untuk tengok tempahan ni masuk.</p>
@@ -207,7 +224,7 @@ function Booking({ form, setForm }) {
               <Label>1. Servis</Label>
               <div className="grid gap-2 sm:grid-cols-3">
                 {SERVICES.map((x) => (
-                  <button type="button" key={x.id} onClick={() => up({ service: x.id })} className={cn('rounded-lg border p-3 text-left transition', form.service === x.id ? 'border-primary bg-accent ring-1 ring-primary' : 'hover:bg-muted')}>
+                  <button type="button" key={x.id} aria-pressed={form.service === x.id} onClick={() => up({ service: x.id })} className={cn('rounded-lg border p-3 text-left transition', form.service === x.id ? 'border-primary bg-accent ring-1 ring-primary' : 'hover:bg-muted')}>
                     <span className="block text-sm font-bold">{x.name}</span><span className="text-xs text-muted-foreground">{rm(x.price)} · {x.hours} jam</span>
                   </button>
                 ))}
@@ -225,9 +242,9 @@ function Booking({ form, setForm }) {
               <Label>2. Tarikh</Label>
               <div className="flex gap-2 overflow-x-auto pb-1">
                 {dates.map((d) => {
-                  const full = SLOTS.every((sl) => db.taken(d, sl) >= BIZ.slotCapacity)
+                  const full = SLOTS.every((sl) => db.left(d, sl, form.service) <= 0)
                   return (
-                    <button type="button" key={d} disabled={full} onClick={() => up({ date: d, slot: '' })} className={cn('flex w-16 shrink-0 flex-col items-center rounded-lg border py-2 transition disabled:opacity-40', form.date === d ? 'border-primary bg-primary text-white' : 'bg-white hover:bg-muted')}>
+                    <button type="button" key={d} disabled={full} aria-pressed={form.date === d} onClick={() => up({ date: d, slot: '' })} className={cn('flex w-16 shrink-0 flex-col items-center rounded-lg border py-2 transition disabled:opacity-40', form.date === d ? 'border-primary bg-primary text-white' : 'bg-white hover:bg-muted')}>
                       <span className="text-[11px] font-semibold uppercase opacity-80">{fmtD(d, { weekday: 'short' })}</span>
                       <span className="text-lg font-extrabold">{new Date(d + 'T00:00').getDate()}</span>
                       <span className="text-[10px] opacity-80">{full ? 'Penuh' : fmtD(d, { month: 'short' })}</span>
@@ -238,10 +255,10 @@ function Booking({ form, setForm }) {
               <Label className="pt-2">Masa</Label>
               <div className="grid grid-cols-2 gap-2 sm:max-w-sm">
                 {SLOTS.map((sl) => {
-                  const left = BIZ.slotCapacity - db.taken(form.date, sl)
+                  const left = db.left(form.date, sl, form.service)
                   return (
-                    <button type="button" key={sl} disabled={left <= 0} onClick={() => up({ slot: sl })} className={cn('rounded-lg border px-3 py-2.5 text-left transition disabled:opacity-40', form.slot === sl ? 'border-primary bg-accent ring-1 ring-primary' : 'bg-white hover:bg-muted')}>
-                      <span className="block font-bold">{sl === '09:00' ? '9:00 pagi' : '2:00 petang'}</span>
+                    <button type="button" key={sl} disabled={left <= 0} aria-pressed={form.slot === sl} onClick={() => up({ slot: sl })} className={cn('rounded-lg border px-3 py-2.5 text-left transition disabled:opacity-40', form.slot === sl ? 'border-primary bg-accent ring-1 ring-primary' : 'bg-white hover:bg-muted')}>
+                      <span className="block font-bold">{slotLabel(sl)}</span>
                       <span className="text-xs text-muted-foreground">{left <= 0 ? 'Penuh' : `${left} slot tinggal`}</span>
                     </button>
                   )
@@ -253,14 +270,14 @@ function Booking({ form, setForm }) {
             <div className="space-y-4">
               <Label>3. Maklumat anda</Label>
               <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-1.5"><Label className="text-xs text-muted-foreground">Nama</Label><Input value={form.name} onChange={(e) => up({ name: e.target.value })} placeholder="Puan Aina" /></div>
-                <div className="space-y-1.5"><Label className="text-xs text-muted-foreground">No. WhatsApp</Label><Input value={form.phone} onChange={(e) => up({ phone: e.target.value })} inputMode="tel" placeholder="012-345 6789" /></div>
+                <div className="space-y-1.5"><Label htmlFor="f-nama" className="text-xs text-muted-foreground">Nama</Label><Input id="f-nama" value={form.name} onChange={(e) => up({ name: e.target.value })} placeholder="Puan Aina" /></div>
+                <div className="space-y-1.5"><Label htmlFor="f-no" className="text-xs text-muted-foreground">No. WhatsApp</Label><Input id="f-no" value={form.phone} onChange={(e) => up({ phone: e.target.value })} inputMode="tel" placeholder="012-345 6789" /></div>
               </div>
-              <div className="space-y-1.5"><Label className="text-xs text-muted-foreground">Alamat penuh</Label><Textarea rows={2} value={form.address} onChange={(e) => up({ address: e.target.value })} placeholder="No. unit, blok, nama jalan, taman" /></div>
+              <div className="space-y-1.5"><Label htmlFor="f-alamat" className="text-xs text-muted-foreground">Alamat penuh</Label><Textarea id="f-alamat" rows={2} value={form.address} onChange={(e) => up({ address: e.target.value })} placeholder="No. unit, blok, nama jalan, taman" /></div>
               <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-1.5"><Label className="text-xs text-muted-foreground">Jenis rumah</Label>
-                  <NativeSelect value={form.housetype} onChange={(e) => up({ housetype: e.target.value })}>{['Apartment', 'Teres 1 tingkat', 'Teres 2 tingkat', 'Semi-D / Banglo'].map((h) => <option key={h}>{h}</option>)}</NativeSelect></div>
-                <div className="space-y-1.5"><Label className="text-xs text-muted-foreground">Nota (pilihan)</Label><Input value={form.notes} onChange={(e) => up({ notes: e.target.value })} placeholder="Ada kucing, parking visitor..." /></div>
+                <div className="space-y-1.5"><Label htmlFor="f-jenis" className="text-xs text-muted-foreground">Jenis rumah</Label>
+                  <NativeSelect id="f-jenis" value={form.housetype} onChange={(e) => up({ housetype: e.target.value })}>{['Apartment', 'Teres 1 tingkat', 'Teres 2 tingkat', 'Semi-D / Banglo'].map((h) => <option key={h}>{h}</option>)}</NativeSelect></div>
+                <div className="space-y-1.5"><Label htmlFor="f-nota" className="text-xs text-muted-foreground">Nota (pilihan)</Label><Input id="f-nota" value={form.notes} onChange={(e) => up({ notes: e.target.value })} placeholder="Ada kucing, parking visitor..." /></div>
               </div>
             </div>
 
@@ -293,7 +310,7 @@ function Booking({ form, setForm }) {
               <Separator />
               <div className="space-y-1 text-sm text-muted-foreground">
                 <p className="flex items-center gap-2"><CalendarCheck className="size-4" />{fmtD(form.date, { weekday: 'long', day: 'numeric', month: 'long' })}</p>
-                <p className="flex items-center gap-2"><Clock className="size-4" />{form.slot ? (form.slot === '09:00' ? '9:00 pagi' : '2:00 petang') : 'Pilih masa'}</p>
+                <p className="flex items-center gap-2"><Clock className="size-4" />{form.slot ? slotLabel(form.slot) : 'Pilih masa'}</p>
               </div>
               <Separator />
               <div className="flex justify-between text-lg font-extrabold text-navy"><span>Jumlah</span><span>{rm(total)}</span></div>
@@ -303,6 +320,10 @@ function Booking({ form, setForm }) {
             </CardContent>
           </Card>
         </aside>
+      </div>
+      <div className="sticky bottom-0 z-20 -mx-5 mt-6 flex items-center gap-3 border-t bg-white/95 px-5 py-3 backdrop-blur lg:hidden">
+        <div className="mr-auto leading-tight"><p className="text-lg font-extrabold text-navy">{rm(total)}</p><p className="text-xs text-muted-foreground">Deposit {rm(deposit)}{form.slot ? ` · ${fmtD(form.date)} ${slotLabel(form.slot)}` : ''}</p></div>
+        <Button onClick={submit}>Hantar tempahan</Button>
       </div>
     </section>
   )
@@ -359,5 +380,9 @@ function Footer() {
 export default function Customer() {
   const [form, setForm] = useState({ service: 'basic', addons: [], date: firstOpen(), slot: '', name: '', phone: '', address: '', housetype: 'Apartment', notes: '', receipt: null })
   const pick = (id) => { setForm((f) => ({ ...f, service: id })); document.getElementById('tempah')?.scrollIntoView({ behavior: 'smooth' }) }
-  return (<><Header /><Hero /><Services onPick={pick} /><HowItWorks /><Booking form={form} setForm={setForm} /><Area /><Faq /><Footer /></>)
+  return (<><Header /><Hero /><Services onPick={pick} /><HowItWorks /><Booking form={form} setForm={setForm} /><Area /><Faq /><Footer />
+    <a href={waLink(BIZ.wa, 'Salam, nak tanya pasal servis cleaning')} target="_blank" rel="noopener" aria-label="WhatsApp kami"
+      className="fixed right-4 bottom-24 z-30 grid size-14 place-items-center rounded-full bg-[#25D366] text-white shadow-lg transition hover:scale-105 lg:bottom-6">
+      <MessageCircle className="size-7" />
+    </a></>)
 }

@@ -7,10 +7,9 @@ import { NativeSelect, Separator } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { toast } from '@/components/ui/toast'
 import { cn } from '@/lib/utils'
-import { BIZ, STATUS, addon, db, fmtD, gcalLink, iso, mapsLink, rm, svc, today, useDB, waLink } from '@/store'
+import { BIZ, STATUS, addon, db, fmtD, gcalLink, iso, mapsLink, rm, slotLabel, svc, today, useDB, waLink } from '@/store'
 import { Logo } from './Customer'
 
-const slotLabel = (s) => (s === '09:00' ? '9:00 pagi' : '2:00 petang')
 
 function Kpi({ icon: I, label, value, tone }) {
   return (
@@ -46,7 +45,10 @@ function BookingDialog({ id, onClose }) {
             <option value="">Belum assign</option>{maids.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
           </NativeSelect>
         </div>
-        {b.receipt && <div className="mt-5"><p className="mb-2 text-sm font-semibold">Resit deposit</p><img src={b.receipt} alt="Resit" className="max-h-64 rounded-lg border" /></div>}
+        {b.receipt && <div className="mt-5"><p className="mb-2 text-sm font-semibold">Resit deposit</p>
+          {b.receipt.startsWith('data:application/pdf')
+            ? <Button variant="outline" size="sm" href={b.receipt} download={`resit-${b.id}.pdf`}><Download />Muat turun resit PDF</Button>
+            : <img src={b.receipt} alt={`Resit deposit ${b.id}`} className="max-h-64 rounded-lg border" />}</div>}
         <Separator className="my-5" />
         <div className="flex flex-wrap gap-2">
           {b.status === 'pending' && <Button onClick={() => act({ status: 'confirmed' }, 'Tempahan disahkan')}><Check />Resit OK, sahkan</Button>}
@@ -186,9 +188,14 @@ function Team() {
 
 function exportIcs(bookings) {
   const p = (n) => String(n).padStart(2, '0'); const L = bookings.filter((b) => b.status === 'confirmed')
+  const esc = (t) => t.replace(/[\\;,]/g, (c) => '\\' + c).replace(/\n/g, '\\n')
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z'
   const ev = L.map((b) => { const s = svc(b.service); const h = +b.slot.slice(0, 2); const d = b.date.replace(/-/g, '')
-    return ['BEGIN:VEVENT', `UID:${b.id}@laplap`, `DTSTART;TZID=Asia/Kuala_Lumpur:${d}T${p(h)}0000`, `DTEND;TZID=Asia/Kuala_Lumpur:${d}T${p(h + s.hours)}0000`, `SUMMARY:${s.name} - ${b.name}`, `LOCATION:${b.address.replace(/,/g, '\\,')}`, 'END:VEVENT'].join('\r\n') }).join('\r\n')
-  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([`BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//LapLap//MS\r\n${ev}\r\nEND:VCALENDAR`], { type: 'text/calendar' })); a.download = 'laplap-jobs.ics'; a.click(); toast(`${L.length} job dieksport`)
+    return ['BEGIN:VEVENT', `UID:${b.id}@laplap`, `DTSTAMP:${stamp}`, `DTSTART;TZID=Asia/Kuala_Lumpur:${d}T${p(h)}0000`, `DTEND;TZID=Asia/Kuala_Lumpur:${d}T${p(h + s.hours)}0000`,
+      `SUMMARY:${esc(`${s.name} - ${b.name}`)}`, `LOCATION:${esc(b.address)}`, `DESCRIPTION:${esc(`${b.id} · +${b.phone} · ${db.maidName(b.maid)}`)}`, 'END:VEVENT'].join('\r\n') })
+  const tz = ['BEGIN:VTIMEZONE', 'TZID:Asia/Kuala_Lumpur', 'BEGIN:STANDARD', 'DTSTART:19700101T000000', 'TZOFFSETFROM:+0800', 'TZOFFSETTO:+0800', 'TZNAME:MYT', 'END:STANDARD', 'END:VTIMEZONE']
+  const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//LapLap//MS', 'CALSCALE:GREGORIAN', ...tz, ...ev, 'END:VCALENDAR'].join('\r\n') + '\r\n'
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([ics], { type: 'text/calendar' })); a.download = 'laplap-jobs.ics'; a.click(); toast(`${L.length} job dieksport`)
 }
 
 export default function Owner() {
@@ -196,7 +203,7 @@ export default function Owner() {
   const [tab, setTab] = useState('bookings')
   const [openId, setOpenId] = useState(null)
   const t = today(); const act = DB.bookings.filter((b) => b.status !== 'cancelled')
-  const month = act.filter((b) => b.date.slice(0, 7) === t.slice(0, 7)).reduce((a, b) => a + b.total, 0)
+  const month = DB.bookings.filter((b) => ['confirmed', 'done'].includes(b.status) && b.date.slice(0, 7) === t.slice(0, 7)).reduce((a, b) => a + b.total, 0)
   const pending = DB.bookings.filter((b) => b.status === 'pending').length
   const nav = [['bookings', ClipboardList, 'Tempahan', pending], ['calendar', CalendarDays, 'Kalendar'], ['today', Sun, 'Hari ini'], ['team', Users, 'Team']]
   return (
@@ -219,7 +226,7 @@ export default function Owner() {
           <Kpi icon={ClipboardList} label="Tunggu semakan resit" value={pending} tone="bg-amber-100 text-amber-700" />
           <Kpi icon={Sun} label="Job hari ini" value={act.filter((b) => b.date === t).length} tone="bg-sky-100 text-sky-700" />
           <Kpi icon={CalendarDays} label="Job akan datang" value={act.filter((b) => b.date > t).length} tone="bg-violet-100 text-violet-700" />
-          <Kpi icon={Wallet} label="Nilai tempahan bulan ni" value={rm(month)} tone="bg-emerald-100 text-emerald-700" />
+          <Kpi icon={Wallet} label="Nilai confirmed bulan ni" value={rm(month)} tone="bg-emerald-100 text-emerald-700" />
         </div>
         {tab === 'bookings' && <Bookings open={setOpenId} />}
         {tab === 'calendar' && <Calendar open={setOpenId} />}

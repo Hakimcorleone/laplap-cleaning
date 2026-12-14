@@ -26,6 +26,7 @@ export const ADDONS = [
   { id: 'oven', name: 'Cuci oven', price: 3500 },
 ]
 export const SLOTS = ['09:00', '14:00']
+export const slotLabel = (s) => (s === '09:00' ? '9:00 pagi' : '2:00 petang')
 export const STATUS = { pending: 'Tunggu semakan', confirmed: 'Confirmed', done: 'Selesai', cancelled: 'Batal' }
 
 export const svc = (id) => SERVICES.find((s) => s.id === id)
@@ -84,13 +85,24 @@ function seed() {
 let state = load()
 function load() { try { return JSON.parse(localStorage.getItem(KEY)) || seed() } catch { return seed() } }
 const subs = new Set()
-function set(next) { state = next; localStorage.setItem(KEY, JSON.stringify(state)); subs.forEach((f) => f()) }
+function set(next) {
+  try { localStorage.setItem(KEY, JSON.stringify(next)) } catch { return false }
+  state = next; subs.forEach((f) => f()); return true
+}
+const hr = (slot) => +slot.slice(0, 2)
+// A booking occupies every slot that starts before its job ends (e.g. a 6-hour job at 9am also blocks 2pm).
+const occupies = (b, slot) => hr(b.slot) <= hr(slot) && hr(slot) < hr(b.slot) + svc(b.service).hours
 export const useDB = () => useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f) }, () => state)
 export const db = {
   get: () => state,
   reset() { localStorage.removeItem(KEY); set(seed()) },
-  taken: (date, slot) => state.bookings.filter((b) => b.date === date && b.slot === slot && b.status !== 'cancelled').length,
-  add(b) { const id = 'LL' + (state.seq + 1); set({ ...state, seq: state.seq + 1, bookings: [...state.bookings, { ...b, id, created: today(), status: 'pending', maid: null }] }); return id },
+  taken: (date, slot) => state.bookings.filter((b) => b.date === date && b.status !== 'cancelled' && occupies(b, slot)).length,
+  // Slots left for a new job of this service starting at this slot: it needs room in every slot it runs into.
+  left(date, slot, service) {
+    const need = SLOTS.filter((s) => hr(slot) <= hr(s) && hr(s) < hr(slot) + svc(service).hours)
+    return Math.min(...need.map((s) => BIZ.slotCapacity - db.taken(date, s)))
+  },
+  add(b) { const id = 'LL' + (state.seq + 1); return set({ ...state, seq: state.seq + 1, bookings: [...state.bookings, { ...b, id, created: today(), status: 'pending', maid: null }] }) ? id : null },
   update(id, patch) { set({ ...state, bookings: state.bookings.map((b) => (b.id === id ? { ...b, ...patch } : b)) }) },
   maidName: (id) => state.maids.find((m) => m.id === id)?.name || 'Belum assign',
 }
